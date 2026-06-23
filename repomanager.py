@@ -251,6 +251,9 @@ class GeminiRepoStudio:
         self.dup_btn = tk.Button(action_frame, text="🔁 開始尋找重覆檔案", bg="#CA5010", fg="white", font=("Arial", 10, "bold"), padx=12, command=self._start_dedupe_thread)
         self.dup_btn.pack(side=tk.RIGHT, padx=5, pady=5)
 
+        self.dup_delete_btn = tk.Button(action_frame, text="🗑️ 刪除重覆檔案", bg="#A4262C", fg="white", font=("Arial", 10, "bold"), padx=12, command=self._start_dedupe_delete_thread)
+        self.dup_delete_btn.pack(side=tk.RIGHT, padx=5, pady=5)
+
         self.dup_progress = ttk.Progressbar(self.dedupe_tab, mode='indeterminate')
         self.dup_progress.pack(fill=tk.X, padx=15, pady=5)
 
@@ -375,6 +378,41 @@ class GeminiRepoStudio:
 
         logger = TextRedirector(self.dup_log)
         threading.Thread(target=self._run_dedupe_logic, args=(snapshot_path, src_dir, out_json, logger), daemon=True).start()
+
+    def _start_dedupe_delete_thread(self):
+        out_json = self.dup_out_var.get().strip()
+        src_dir = self.dup_src_var.get().strip()
+
+        if not out_json or not os.path.exists(out_json):
+            messagebox.showerror("錯誤", "請先指定有效的搜尋結果 JSON 檔案！")
+            return
+        if not src_dir or not os.path.isdir(src_dir):
+            messagebox.showerror("錯誤", "請先選擇有效的來源目錄！")
+            return
+        if self.is_running: return
+
+        try:
+            with open(out_json, "r", encoding="utf-8") as f:
+                duplicates = json.load(f).get("duplicate", [])
+        except Exception as e:
+            messagebox.showerror("錯誤", f"無法讀取搜尋結果檔案: {e}")
+            return
+
+        if not duplicates:
+            messagebox.showinfo("提示", "搜尋結果中沒有重覆檔案可刪除。")
+            return
+
+        confirm = messagebox.askyesno("重大警告", f"即將從來源目錄實體刪除 {len(duplicates)} 個重覆檔案，此操作無法復原！\n\n確定繼續執行嗎？")
+        if not confirm: return
+
+        self.is_running = True
+        self.dup_btn.config(state=tk.DISABLED)
+        self.dup_delete_btn.config(state=tk.DISABLED, bg="#cccccc")
+        self.dup_progress.start(10)
+        self.dup_log.config(state=tk.NORMAL); self.dup_log.delete(1.0, tk.END); self.dup_log.config(state=tk.DISABLED)
+
+        logger = TextRedirector(self.dup_log)
+        threading.Thread(target=self._run_dedupe_delete_logic, args=(out_json, src_dir, logger), daemon=True).start()
 
     # ==========================================
     # LOGIC ENGINE CORE EXECUTION DEFENSE PIPES
@@ -788,7 +826,38 @@ class GeminiRepoStudio:
         except Exception as err:
             messagebox.showerror("錯誤", f"搜尋重覆檔案中斷: {err}")
         finally:
-            self.root.after(0, lambda: self._reset_run_state(self.dup_btn, self.dup_progress, "#CA5010"))
+            self.root.after(0, self._reset_dedupe_tab_ui)
+
+    def _run_dedupe_delete_logic(self, out_json, src_dir, logger):
+        try:
+            with open(out_json, "r", encoding="utf-8") as f:
+                duplicates = json.load(f).get("duplicate", [])
+
+            root = Path(src_dir).resolve()
+            logger.write(f"🚀 開始刪除重覆檔案，共 {len(duplicates)} 個項目...\n📂 來源目錄: {root}\n" + "-"*50 + "\n")
+
+            deleted_count, failed = 0, []
+            for item in duplicates:
+                rel_path = item.get("file")
+                full_path = root / rel_path
+                try:
+                    if full_path.exists():
+                        full_path.unlink()
+                        deleted_count += 1
+                        logger.write(f"🗑️ 已刪除: {rel_path}\n")
+                    else:
+                        logger.write(f"⚠️ 找不到檔案 (可能已被刪除): {rel_path}\n")
+                except Exception as e:
+                    failed.append(rel_path)
+                    logger.write(f"❌ 刪除失敗: {rel_path} ({e})\n")
+
+            logger.write("-" * 50 + f"\n✅ 刪除任務完成！成功刪除 {deleted_count} 個檔案" +
+                         (f"，失敗 {len(failed)} 個" if failed else "") + "。\n" + "-" * 50 + "\n")
+            messagebox.showinfo("刪除完成", f"已刪除 {deleted_count} 個重覆檔案。" + (f"\n失敗 {len(failed)} 個。" if failed else ""))
+        except Exception as err:
+            messagebox.showerror("錯誤", f"刪除重覆檔案中斷: {err}")
+        finally:
+            self.root.after(0, self._reset_dedupe_tab_ui)
 
     # ==========================================
     # UI STATE RESET AND TOGGLE HANDLERS
@@ -808,6 +877,12 @@ class GeminiRepoStudio:
     def _reset_run_state(self, button, progress, active_color):
         progress.stop()
         button.config(state=tk.NORMAL, bg=active_color)
+        self.is_running = False
+
+    def _reset_dedupe_tab_ui(self):
+        self.dup_progress.stop()
+        self.dup_btn.config(state=tk.NORMAL, bg="#CA5010")
+        self.dup_delete_btn.config(state=tk.NORMAL, bg="#A4262C")
         self.is_running = False
 
 

@@ -4,12 +4,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-This repo currently contains a single-file Tkinter desktop app, `generate_snapshot_GUI.py` ("GeminiRepo Studio" / 綜合整合管理端). It is a manual, multi-stage tool for synchronizing two large file trees (e.g. local disk → external/portable backup drive) using content hashing instead of relying on filesystem timestamps alone, plus a duplicate-file finder built on the same snapshot format. There is no package manifest, build system, or test suite — it's a standalone script run directly with Python 3.
+This repo currently contains a single-file Tkinter desktop app, `repomanager.py` ("GeminiRepo Studio" / 綜合整合管理端). It is a manual, multi-stage tool for synchronizing two large file trees (e.g. local disk → external/portable backup drive) using content hashing instead of relying on filesystem timestamps alone, plus a duplicate-file finder built on the same snapshot format. There is no package manifest, build system, or test suite — it's a standalone script run directly with Python 3.
 
 ## Running
 
 ```
-python generate_snapshot_GUI.py
+python repomanager.py
 ```
 
 Requires only the standard library (`tkinter` must be available in the Python install). No `requirements.txt` exists yet — if dependencies are added, create one.
@@ -26,7 +26,7 @@ The app is one `GeminiRepoStudio` class driving a `ttk.Notebook` with four tabs.
 
 3. **實體同步執行器 (Physical Sync Executor)** — `_run_executor_logic` reads a `sync_plan.json` and a source/destination root, then actually applies the plan: moves folders/files, copies adds/updates (`shutil.copy2`), and moves deletions into a timestamped `.trash_bin/<timestamp>/` under the destination root rather than deleting outright. Defaults to dry-run (`exe_dry_run = True`); disabling dry-run requires an explicit confirmation dialog since this stage performs real, destructive filesystem writes. Before writing, it checks free disk space via `GetDiskFreeSpaceExW` (Windows) or `os.statvfs` (POSIX) against the total bytes needed for adds/updates, and aborts if insufficient. Logging in this tab goes through Python's `logging` module (not just the in-UI redirector) via `TkLoggingHandler`, and is duplicated to `gemini_sync.log` on disk.
 
-4. **搜尋重覆檔案 (Duplicate File Finder)** — `_run_dedupe_logic` loads an existing snapshot's `files` dict and inverts it into a hash → snapshot-paths index, then walks a (typically different) source directory looking for files whose content hash already exists in that index. Files are pre-filtered by size against the set of sizes present in the snapshot before hashing, so only real size-collision candidates go through `_hash_paths_concurrently`; this is a one-way "does this file already exist somewhere in the snapshot" check, not a full diff. Results (`duplicate_result.json`) list each duplicate found on disk alongside every snapshot path sharing its hash.
+4. **搜尋重覆檔案 (Duplicate File Finder)** — `_run_dedupe_logic` loads an existing snapshot's `files` dict and inverts it into a hash → snapshot-paths index, then walks a (typically different) source directory looking for files whose content hash already exists in that index. Files are pre-filtered by size against the set of sizes present in the snapshot before hashing, so only real size-collision candidates go through `_hash_paths_concurrently`; this is a one-way "does this file already exist somewhere in the snapshot" check, not a full diff. Results (`duplicate_result.json`) list each duplicate found on disk alongside every snapshot path sharing its hash. A second button, `_run_dedupe_delete_logic`, re-reads that same result JSON and deletes (`Path.unlink`, no trash bin) each listed `file` path under the source directory — the snapshot-side paths are never touched, since they're the copies being kept. Gated by a confirmation dialog (`messagebox.askyesno`) on the main thread before the worker thread starts, same pattern as the executor's dry-run-off confirmation.
 
 ### Cross-cutting patterns
 
