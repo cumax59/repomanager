@@ -12,7 +12,7 @@ This repo currently contains a single-file Tkinter desktop app, `repomanager.py`
 python repomanager.py
 ```
 
-Requires only the standard library (`tkinter` must be available in the Python install). No `requirements.txt` exists yet — if dependencies are added, create one.
+Requires only the standard library (`tkinter` must be available in the Python install — on this Mac the pyenv default lacks `_tkinter`; use `/usr/local/bin/python3`). No `requirements.txt` exists yet — if dependencies are added, create one.
 
 There are no lint/test/build commands configured in this repo.
 
@@ -31,8 +31,10 @@ The app is one `GeminiRepoStudio` class driving a `ttk.Notebook` with four tabs.
 ### Cross-cutting patterns
 
 - All four "go" buttons launch their logic in a daemon `threading.Thread` so the Tkinter mainloop stays responsive; `is_running` is a single shared flag gating all four tabs (only one operation can run at a time across the whole app).
-- `_hash_paths_concurrently` (shared by the snapshot generator, integrity checker, and dedupe finder) hashes a batch of `(key, path)` pairs on a `ThreadPoolExecutor`, yielding results via `as_completed`. Worker threads only do file I/O + hashing; the caller — running on the single background thread already in use for that operation — is the only one touching the logger/Tkinter widgets or shared accumulators, so no locking is needed. Worker count is user-configurable in the snapshot tab (`snap_workers_var`); the dedupe tab hardcodes `min(8, os.cpu_count() or 4)`. The analyzer and executor stages don't hash files, so they don't use this helper.
+- `_hash_paths_concurrently` (shared by the snapshot generator, integrity checker, and dedupe finder) hashes a batch of `(key, path)` pairs on a `ThreadPoolExecutor`, yielding results via `as_completed`. Worker threads only do file I/O + hashing; the caller — running on the single background thread already in use for that operation — is the only one touching the logger/Tkinter widgets or shared accumulators, so no locking is needed. Worker count is user-configurable in the snapshot tab (`snap_workers_var`, default `min(8, os.cpu_count() or 4)`); the dedupe tab hardcodes the same formula. The analyzer and executor stages don't hash files, so they don't use this helper.
 - `TextRedirector` is the bridge from background-thread logging into the `ScrolledText` widgets; it special-cases `\r` to overwrite the current line (used for progress counters like "已掃描 N 個項目...").
 - Snapshot/plan JSON files are the only contract between stages — there's no in-memory hand-off. When modifying one stage's output schema, check all consumers (`files` dict shape is consumed by the integrity checker, analyzer, and dedupe finder; `plan` dict shape consumed by the executor).
 - Sync correctness relies on content hashing (blake2b) to identify identical files across paths, not on filenames or mtimes — keep this when adding new diff/move/dedupe logic.
 - Zero-byte files are never hashed; they're assigned the sentinel hash `"empty_file"` directly (in both the snapshot generator and dedupe finder) so all empty files collide on lookup.
+- **Cross-platform path contract**: all relative paths written into JSONs are POSIX-style (`.as_posix()`) and NFC Unicode-normalized; every JSON *load* site runs keys/paths through `norm_rel_path()`, which also converts legacy Windows backslash paths — so snapshots/plans/results created by the old Windows-only version remain usable (including incremental hash reuse). Keep both halves of this contract when touching any stage's I/O. The two walk loops (snapshot, dedupe) skip OS noise via `is_ignored_file()` (`.DS_Store`, `Thumbs.db`, `._*` AppleDouble) and prune `IGNORED_DIR_NAMES` (`.trash_bin`).
+- **macOS UI quirks**: macOS Aqua ignores `bg=` on `tk.Button` but still applies `fg=`, so all button color options go through `button_opts()`, which strips `bg`/`fg` when `IS_MAC` — state changes on macOS rely on text changes and native disabled-graying instead. Log consoles use `MONO_FONT` (Menlo on macOS, Consolas elsewhere). Never pass `bg`/`fg` to a button directly.

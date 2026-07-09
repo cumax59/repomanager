@@ -7,6 +7,7 @@ import logging
 import ctypes
 import platform
 import shutil
+import unicodedata
 import concurrent.futures
 from pathlib import Path
 import tkinter as tk
@@ -16,6 +17,33 @@ from tkinter.scrolledtext import ScrolledText
 # --- Hardcoded Optimization Parameters ---
 CHUNK_SIZE = 65536  # 64KB
 HASH_SIZE = 32      # 256-bit
+
+IS_MAC = platform.system() == "Darwin"
+MONO_FONT = ("Menlo", 12) if IS_MAC else ("Consolas", 10)
+
+# 掃描時略過的系統雜訊（macOS 的 .DS_Store/AppleDouble、Windows 的 Thumbs.db）
+# 以及本工具自己的垃圾桶目錄
+IGNORED_DIR_NAMES = {".trash_bin"}
+
+def is_ignored_file(fname):
+    return fname in (".DS_Store", "Thumbs.db") or fname.startswith("._")
+
+def norm_rel_path(path_str):
+    """Normalize a relative path read from a snapshot/plan/result JSON.
+
+    Old Windows-era files store backslash separators, and macOS reports NFD
+    Unicode filenames — unify both to '/' + NFC so JSONs created on either OS
+    keep working and diff correctly against each other.
+    """
+    return unicodedata.normalize("NFC", path_str.replace("\\", "/"))
+
+def button_opts(**kwargs):
+    """macOS's Aqua theme ignores bg= on tk.Button while still applying fg=,
+    which would leave white text on a native white button — drop colors there."""
+    if IS_MAC:
+        kwargs.pop("bg", None)
+        kwargs.pop("fg", None)
+    return kwargs
 
 class TextRedirector:
     """Redirects print or logging statements dynamically into a specific Tkinter ScrolledText widget."""
@@ -99,10 +127,10 @@ class GeminiRepoStudio:
         tk.Checkbutton(action_frame, text="強制完整掃描 (忽略舊快照)", variable=self.snap_force_var).pack(side=tk.LEFT, pady=5)
         
         # 整合核心：在同一個橫列右側放置「快照生成」與「完整性校驗」兩個功能按鈕
-        self.snap_btn = tk.Button(action_frame, text="🚀 開始執行掃描", bg="#107C41", fg="white", font=("Arial", 10, "bold"), padx=12, command=self._start_snapshot_thread)
+        self.snap_btn = tk.Button(action_frame, text="🚀 開始執行掃描", font=("Arial", 10, "bold"), padx=12, command=self._start_snapshot_thread, **button_opts(bg="#107C41", fg="white"))
         self.snap_btn.pack(side=tk.RIGHT, padx=5, pady=5)
 
-        self.check_btn = tk.Button(action_frame, text="🔍 檢查檔案完整性", bg="#7B287D", fg="white", font=("Arial", 10, "bold"), padx=12, command=self._start_integrity_thread)
+        self.check_btn = tk.Button(action_frame, text="🔍 檢查檔案完整性", font=("Arial", 10, "bold"), padx=12, command=self._start_integrity_thread, **button_opts(bg="#7B287D", fg="white"))
         self.check_btn.pack(side=tk.RIGHT, padx=5, pady=5)
 
         self.snap_progress = ttk.Progressbar(self.snap_tab, mode='indeterminate')
@@ -110,7 +138,7 @@ class GeminiRepoStudio:
 
         log_frame = ttk.LabelFrame(self.snap_tab, text=" 執行日誌輸出 ", padding=5)
         log_frame.pack(fill=tk.BOTH, expand=True, padx=15, pady=10)
-        self.snap_log = ScrolledText(log_frame, state=tk.DISABLED, wrap=tk.WORD, bg="#1E1E1E", fg="#F1F1F1", font=("Consolas", 10))
+        self.snap_log = ScrolledText(log_frame, state=tk.DISABLED, wrap=tk.WORD, bg="#1E1E1E", fg="#F1F1F1", font=MONO_FONT)
         self.snap_log.pack(fill=tk.BOTH, expand=True)
 
     # ==========================================
@@ -149,7 +177,7 @@ class GeminiRepoStudio:
         action_frame = tk.Frame(self.analyze_tab)
         action_frame.pack(fill=tk.X, padx=15, pady=5)
         
-        self.ana_btn = tk.Button(action_frame, text="🔍 進行差異比對分析", bg="#106EBE", fg="white", font=("Arial", 10, "bold"), padx=15, command=self._start_analyzer_thread)
+        self.ana_btn = tk.Button(action_frame, text="🔍 進行差異比對分析", font=("Arial", 10, "bold"), padx=15, command=self._start_analyzer_thread, **button_opts(bg="#106EBE", fg="white"))
         self.ana_btn.pack(side=tk.RIGHT, pady=5)
 
         self.ana_progress = ttk.Progressbar(self.analyze_tab, mode='indeterminate')
@@ -157,7 +185,7 @@ class GeminiRepoStudio:
 
         report_frame = ttk.LabelFrame(self.analyze_tab, text=" 同步分析報告輸出 ", padding=5)
         report_frame.pack(fill=tk.BOTH, expand=True, padx=15, pady=10)
-        self.ana_log = ScrolledText(report_frame, state=tk.DISABLED, wrap=tk.WORD, bg="#1E1E1E", fg="#F1F1F1", font=("Consolas", 10))
+        self.ana_log = ScrolledText(report_frame, state=tk.DISABLED, wrap=tk.WORD, bg="#1E1E1E", fg="#F1F1F1", font=MONO_FONT)
         self.ana_log.pack(fill=tk.BOTH, expand=True)
 
     # ==========================================
@@ -200,7 +228,7 @@ class GeminiRepoStudio:
         tk.Checkbutton(action_frame, text="啟用預演模式 (Dry Run - 不寫入檔案)", variable=self.exe_dry_run, 
                        command=self._update_executor_btn_ui, font=("Arial", 9, "bold"), fg="#D83B01").pack(side=tk.LEFT, pady=5)
         
-        self.exe_btn = tk.Button(action_frame, text="📢 執行同步預演", bg="#7A7A7A", fg="white", font=("Arial", 10, "bold"), padx=15, command=self._start_executor_thread)
+        self.exe_btn = tk.Button(action_frame, text="📢 執行同步預演", font=("Arial", 10, "bold"), padx=15, command=self._start_executor_thread, **button_opts(bg="#7A7A7A", fg="white"))
         self.exe_btn.pack(side=tk.RIGHT, pady=5)
         self._update_executor_btn_ui()
 
@@ -209,14 +237,14 @@ class GeminiRepoStudio:
 
         output_frame = ttk.LabelFrame(self.exec_tab, text=" 實體執行防禦追蹤日誌 ", padding=5)
         output_frame.pack(fill=tk.BOTH, expand=True, padx=15, pady=10)
-        self.exe_log = ScrolledText(output_frame, state=tk.DISABLED, wrap=tk.WORD, bg="#1E1E1E", fg="#F1F1F1", font=("Consolas", 10))
+        self.exe_log = ScrolledText(output_frame, state=tk.DISABLED, wrap=tk.WORD, bg="#1E1E1E", fg="#F1F1F1", font=MONO_FONT)
         self.exe_log.pack(fill=tk.BOTH, expand=True)
 
     def _update_executor_btn_ui(self):
         if self.exe_dry_run.get():
-            self.exe_btn.config(text="📢 執行同步預演 (Dry Run)", bg="#7A7A7A")
+            self.exe_btn.config(text="📢 執行同步預演 (Dry Run)", **button_opts(bg="#7A7A7A"))
         else:
-            self.exe_btn.config(text="⚠️ 確定寫入！執行實體同步", bg="#D83B01")
+            self.exe_btn.config(text="⚠️ 確定寫入！執行實體同步", **button_opts(bg="#D83B01"))
 
     # ==========================================
     # TAB 4: DUPLICATE FILE FINDER COMPONENT
@@ -248,10 +276,10 @@ class GeminiRepoStudio:
         action_frame = tk.Frame(self.dedupe_tab)
         action_frame.pack(fill=tk.X, padx=15, pady=5)
 
-        self.dup_btn = tk.Button(action_frame, text="🔁 開始尋找重覆檔案", bg="#CA5010", fg="white", font=("Arial", 10, "bold"), padx=12, command=self._start_dedupe_thread)
+        self.dup_btn = tk.Button(action_frame, text="🔁 開始尋找重覆檔案", font=("Arial", 10, "bold"), padx=12, command=self._start_dedupe_thread, **button_opts(bg="#CA5010", fg="white"))
         self.dup_btn.pack(side=tk.RIGHT, padx=5, pady=5)
 
-        self.dup_delete_btn = tk.Button(action_frame, text="🗑️ 刪除重覆檔案", bg="#A4262C", fg="white", font=("Arial", 10, "bold"), padx=12, command=self._start_dedupe_delete_thread)
+        self.dup_delete_btn = tk.Button(action_frame, text="🗑️ 刪除重覆檔案", font=("Arial", 10, "bold"), padx=12, command=self._start_dedupe_delete_thread, **button_opts(bg="#A4262C", fg="white"))
         self.dup_delete_btn.pack(side=tk.RIGHT, padx=5, pady=5)
 
         self.dup_progress = ttk.Progressbar(self.dedupe_tab, mode='indeterminate')
@@ -259,7 +287,7 @@ class GeminiRepoStudio:
 
         log_frame = ttk.LabelFrame(self.dedupe_tab, text=" 執行日誌輸出 ", padding=5)
         log_frame.pack(fill=tk.BOTH, expand=True, padx=15, pady=10)
-        self.dup_log = ScrolledText(log_frame, state=tk.DISABLED, wrap=tk.WORD, bg="#1E1E1E", fg="#F1F1F1", font=("Consolas", 10))
+        self.dup_log = ScrolledText(log_frame, state=tk.DISABLED, wrap=tk.WORD, bg="#1E1E1E", fg="#F1F1F1", font=MONO_FONT)
         self.dup_log.pack(fill=tk.BOTH, expand=True)
 
     # ==========================================
@@ -289,7 +317,7 @@ class GeminiRepoStudio:
         if self.is_running: return
 
         self.is_running = True
-        self.snap_btn.config(state=tk.DISABLED, bg="#cccccc")
+        self.snap_btn.config(state=tk.DISABLED, **button_opts(bg="#cccccc"))
         self.check_btn.config(state=tk.DISABLED)
         self.snap_progress.start(10)
         self.snap_log.config(state=tk.NORMAL); self.snap_log.delete(1.0, tk.END); self.snap_log.config(state=tk.DISABLED)
@@ -307,7 +335,7 @@ class GeminiRepoStudio:
 
         self.is_running = True
         self.snap_btn.config(state=tk.DISABLED)
-        self.check_btn.config(state=tk.DISABLED, bg="#cccccc")
+        self.check_btn.config(state=tk.DISABLED, **button_opts(bg="#cccccc"))
         self.snap_progress.start(10)
         self.snap_log.config(state=tk.NORMAL); self.snap_log.delete(1.0, tk.END); self.snap_log.config(state=tk.DISABLED)
 
@@ -324,7 +352,7 @@ class GeminiRepoStudio:
         if self.is_running: return
 
         self.is_running = True
-        self.ana_btn.config(state=tk.DISABLED, bg="#cccccc")
+        self.ana_btn.config(state=tk.DISABLED, **button_opts(bg="#cccccc"))
         self.ana_progress.start(10)
         self.ana_log.config(state=tk.NORMAL); self.ana_log.delete(1.0, tk.END); self.ana_log.config(state=tk.DISABLED)
 
@@ -349,7 +377,7 @@ class GeminiRepoStudio:
 
         if self.is_running: return
         self.is_running = True
-        self.exe_btn.config(state=tk.DISABLED, bg="#cccccc")
+        self.exe_btn.config(state=tk.DISABLED, **button_opts(bg="#cccccc"))
         self.exe_progress.start(10)
         self.exe_log.config(state=tk.NORMAL); self.exe_log.delete(1.0, tk.END); self.exe_log.config(state=tk.DISABLED)
 
@@ -372,7 +400,7 @@ class GeminiRepoStudio:
         if self.is_running: return
 
         self.is_running = True
-        self.dup_btn.config(state=tk.DISABLED, bg="#cccccc")
+        self.dup_btn.config(state=tk.DISABLED, **button_opts(bg="#cccccc"))
         self.dup_progress.start(10)
         self.dup_log.config(state=tk.NORMAL); self.dup_log.delete(1.0, tk.END); self.dup_log.config(state=tk.DISABLED)
 
@@ -407,7 +435,7 @@ class GeminiRepoStudio:
 
         self.is_running = True
         self.dup_btn.config(state=tk.DISABLED)
-        self.dup_delete_btn.config(state=tk.DISABLED, bg="#cccccc")
+        self.dup_delete_btn.config(state=tk.DISABLED, **button_opts(bg="#cccccc"))
         self.dup_progress.start(10)
         self.dup_log.config(state=tk.NORMAL); self.dup_log.delete(1.0, tk.END); self.dup_log.config(state=tk.DISABLED)
 
@@ -448,7 +476,7 @@ class GeminiRepoStudio:
             if not force_full and os.path.exists(output_json):
                 try:
                     with open(output_json, "r", encoding="utf-8") as f:
-                        old_files = json.load(f).get("files", {})
+                        old_files = {norm_rel_path(k): v for k, v in json.load(f).get("files", {}).items()}
                     logger.write(f"📖 偵測到舊快照，已載入 {len(old_files)} 條記錄進行增量比對。\n")
                 except Exception as e:
                     logger.write(f"⚠️ 無法讀取舊快照，將執行完整掃描。原因: {e}\n")
@@ -465,16 +493,18 @@ class GeminiRepoStudio:
             start_time, file_count, skipped_count = time.time(), 0, 0
             pending_meta, to_hash = {}, []
 
-            for dirpath, _, filenames in os.walk(root):
+            for dirpath, dirnames, filenames in os.walk(root):
+                dirnames[:] = [d for d in dirnames if d not in IGNORED_DIR_NAMES]
                 current_dir = Path(dirpath)
-                rel_dir = str(current_dir.relative_to(root))
+                rel_dir = norm_rel_path(current_dir.relative_to(root).as_posix())
                 if rel_dir != ".":
                     try: snapshot["directories"][rel_dir] = {"mtime": current_dir.stat().st_mtime}
                     except OSError: continue
 
                 for fname in filenames:
+                    if is_ignored_file(fname): continue
                     full_path = current_dir / fname
-                    rel_path = str(full_path.relative_to(root))
+                    rel_path = norm_rel_path(full_path.relative_to(root).as_posix())
                     try:
                         stat = full_path.stat()
                         f_hash = None
@@ -529,7 +559,7 @@ class GeminiRepoStudio:
             with open(snapshot_json, 'r', encoding='utf-8') as f:
                 data = json.load(f)
                 metadata = data.get("metadata", {})
-                files_dict = data.get("files", {})
+                files_dict = {norm_rel_path(k): v for k, v in data.get("files", {}).items()}
                 
                 # 如果快照中有原始根目錄，則直接使用；若環境已改變也可以從選單變數覆蓋
                 root_path_str = self.snap_src_var.get().strip()
@@ -613,8 +643,8 @@ class GeminiRepoStudio:
             with open(s_path, 'r', encoding='utf-8') as f: src_snap = json.load(f)
             with open(d_path, 'r', encoding='utf-8') as f: dst_snap = json.load(f)
 
-            src_files = src_snap.get("files", {})
-            dst_files = dst_snap.get("files", {})
+            src_files = {norm_rel_path(k): v for k, v in src_snap.get("files", {}).items()}
+            dst_files = {norm_rel_path(k): v for k, v in dst_snap.get("files", {}).items()}
             plan = {"folder_move": [], "file_move": [], "add": [], "delete": [], "update": [], "unchanged_count": 0}
 
             common_paths = set(src_files.keys()) & set(dst_files.keys())
@@ -640,13 +670,13 @@ class GeminiRepoStudio:
 
             if raw_file_moves:
                 groups = {}
-                for move in raw_file_moves: groups.setdefault(str(Path(move["from"]).parent), []).append(move)
+                for move in raw_file_moves: groups.setdefault(Path(move["from"]).parent.as_posix(), []).append(move)
                 sorted_old_parents = sorted(groups.keys(), key=lambda p: len(Path(p).parts), reverse=True)
 
                 for old_parent in sorted_old_parents:
                     moves_in_group = groups[old_parent]
-                    new_parents = set(str(Path(m["to"]).parent) for m in moves_in_group)
-                    original_files_count = sum(1 for p in src_files if str(Path(p).parent) == old_parent)
+                    new_parents = set(Path(m["to"]).parent.as_posix() for m in moves_in_group)
+                    original_files_count = sum(1 for p in dst_files if Path(p).parent.as_posix() == old_parent)
 
                     if len(new_parents) == 1 and len(moves_in_group) == original_files_count:
                         new_parent = list(new_parents)[0]
@@ -691,6 +721,12 @@ class GeminiRepoStudio:
 
             with open(plan_path, 'r', encoding='utf-8') as f:
                 plan = json.load(f)
+
+            # 兼容舊版 Windows 產出的計畫檔（反斜線路徑分隔符）
+            for key in ("add", "update", "delete"):
+                plan[key] = [norm_rel_path(p) for p in plan.get(key, [])]
+            for key in ("folder_move", "file_move"):
+                plan[key] = [{"from": norm_rel_path(m["from"]), "to": norm_rel_path(m["to"])} for m in plan.get(key, [])]
 
             def check_volume(p): return os.path.exists(p) and os.access(p, os.W_OK)
             if not check_volume(src_root) or not check_volume(dst_root):
@@ -767,7 +803,7 @@ class GeminiRepoStudio:
     def _run_dedupe_logic(self, snapshot_path, src_root_path, out_json, logger):
         try:
             with open(snapshot_path, "r", encoding="utf-8") as f:
-                snap_files = json.load(f).get("files", {})
+                snap_files = {norm_rel_path(k): v for k, v in json.load(f).get("files", {}).items()}
 
             hash_to_snapshot_paths = {}
             for rel_path, entry in snap_files.items():
@@ -782,11 +818,13 @@ class GeminiRepoStudio:
             scanned_count, skipped_by_size, duplicates = 0, 0, []
             pending_paths, to_hash = {}, []
 
-            for dirpath, _, filenames in os.walk(root):
+            for dirpath, dirnames, filenames in os.walk(root):
+                dirnames[:] = [d for d in dirnames if d not in IGNORED_DIR_NAMES]
                 current_dir = Path(dirpath)
                 for fname in filenames:
+                    if is_ignored_file(fname): continue
                     full_path = current_dir / fname
-                    rel_path = str(full_path.relative_to(root))
+                    rel_path = norm_rel_path(full_path.relative_to(root).as_posix())
                     try:
                         stat = full_path.stat()
                         if stat.st_size == 0:
@@ -838,7 +876,7 @@ class GeminiRepoStudio:
 
             deleted_count, failed = 0, []
             for item in duplicates:
-                rel_path = item.get("file")
+                rel_path = norm_rel_path(item.get("file", ""))
                 full_path = root / rel_path
                 try:
                     if full_path.exists():
@@ -864,8 +902,8 @@ class GeminiRepoStudio:
     # ==========================================
     def _reset_snapshot_tab_ui(self):
         self.snap_progress.stop()
-        self.snap_btn.config(state=tk.NORMAL)
-        self.check_btn.config(state=tk.NORMAL, bg="#7B287D")
+        self.snap_btn.config(state=tk.NORMAL, **button_opts(bg="#107C41"))
+        self.check_btn.config(state=tk.NORMAL, **button_opts(bg="#7B287D"))
         self.is_running = False
 
     def _unlock_executor_ui(self):
@@ -876,13 +914,13 @@ class GeminiRepoStudio:
 
     def _reset_run_state(self, button, progress, active_color):
         progress.stop()
-        button.config(state=tk.NORMAL, bg=active_color)
+        button.config(state=tk.NORMAL, **button_opts(bg=active_color))
         self.is_running = False
 
     def _reset_dedupe_tab_ui(self):
         self.dup_progress.stop()
-        self.dup_btn.config(state=tk.NORMAL, bg="#CA5010")
-        self.dup_delete_btn.config(state=tk.NORMAL, bg="#A4262C")
+        self.dup_btn.config(state=tk.NORMAL, **button_opts(bg="#CA5010"))
+        self.dup_delete_btn.config(state=tk.NORMAL, **button_opts(bg="#A4262C"))
         self.is_running = False
 
 
